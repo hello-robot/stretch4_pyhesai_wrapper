@@ -7,6 +7,7 @@ Provides module-level get/set helpers used by stretch_lidar_check and FAB tests.
 
 import argparse
 import os
+import socket
 import struct
 import sys
 import yaml
@@ -83,6 +84,7 @@ PTC_SET_POINT_CLOUD_MODE_SUBCMD = 0x00000164
 PTC_GET_POINT_CLOUD_MODE_SUBCMD = 0x00000165
 PTC_UPGRADE_LIDAR_CMD = 0x83
 PTC_REBOOT_LIDAR_CMD = 0x10
+PTC_SET_DESTINATION_CMD = 0x20
 
 POINT_CLOUD_MODE_GENERAL = 0
 POINT_CLOUD_MODE_MAPPING = 1
@@ -281,6 +283,27 @@ def set_filter_type(ip, filter_type, timeout=2.0, ptc_port=PTC_PORT):
             )
 
     _run(_set, ip, timeout, ptc_port)
+
+
+def get_destination(ip, timeout=2.0, ptc_port=PTC_PORT):
+    """Read the point cloud destination (dest_ip, data_port) from GetConfigInfo."""
+    raw = _run(lambda c: c.get_config_info_raw(), ip, timeout, ptc_port)
+    if len(raw) < 18:
+        raise HesaiPtcError("GetConfigInfo returned too few bytes ({} < 18)".format(len(raw)))
+    return socket.inet_ntoa(raw[12:16]), struct.unpack('>H', raw[16:18])[0]
+
+
+def set_destination(ip, dest_ip, data_port, timeout=2.0, ptc_port=PTC_PORT):
+    """Set the point cloud destination IP and data port (GPS port off) and verify readback."""
+    payload = socket.inet_aton(dest_ip) + struct.pack('>HH', int(data_port), 0)
+    _run(lambda c: c.query_command(PTC_SET_DESTINATION_CMD, payload), ip, timeout, ptc_port)
+    readback = get_destination(ip, timeout=timeout, ptc_port=ptc_port)
+    if readback != (dest_ip, int(data_port)):
+        raise HesaiPtcError(
+            'SetDestination readback mismatch: expected {}:{}, got {}:{}'.format(
+                dest_ip, data_port, readback[0], readback[1]
+            )
+        )
 
 
 def get_inventory_info(ip, timeout=2.0, ptc_port=PTC_PORT):
